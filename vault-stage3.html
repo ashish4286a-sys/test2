@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vault Stage 3 — Split or Steal (Top 10)</title>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;padding:16px;font:700 15px Nunito,system-ui,sans-serif;color:#f8fafc;background:radial-gradient(circle at 20% 10%,#1e3a8a66,#050a18 68%)}
+h1,h3,button{font-family:'Lilita One',Impact,sans-serif;font-weight:400;letter-spacing:.5px}
+.wrap{max-width:1120px;margin:0 auto}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+h1{font-size:clamp(24px,4vw,40px);color:#ffd35a;text-shadow:0 3px 0 #5c2d0c}
+.pill{background:#111d3a;border:2px solid #ffd35a;border-radius:999px;padding:6px 14px;font-size:13px}
+.card{background:#0e1831;border:1px solid #2b3e6b;border-radius:18px;padding:16px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.pair{background:#070e21;border:1px solid #263963;border-radius:14px;padding:12px}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+button{border:0;border-radius:14px;padding:14px;font-size:19px;color:#fff;cursor:pointer;box-shadow:0 4px 0 #0007}
+button:disabled{opacity:.45;cursor:not-allowed}
+.split{background:#16a34a}.steal{background:#dc2626}.gold{background:#d97706;color:#111827;font-size:15px;padding:10px 15px}.blue{background:#2563eb;font-size:15px;padding:10px 15px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#status{color:#38bdf8;margin-top:8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>VAULT — SPLIT OR STEAL (TOP 10)</h1>
+    <div class="pill">Pot: <strong>1000</strong> • Timer: <strong id="timerTxt">15s</strong></div>
+  </div>
+  <div class="card">
+    <div id="roleBanner">Connecting…</div>
+    <div id="status"></div>
+    <div id="playerBox" hidden>
+      <div class="choices">
+        <button id="btnSplit" class="split" type="button">SPLIT (+500)</button>
+        <button id="btnSteal" class="steal" type="button">STEAL (1000 / 0)</button>
+      </div>
+    </div>
+    <div id="hostBox" hidden>
+      <div class="row">
+        <button id="pairBtn" class="blue" type="button">Pair Top 10</button>
+        <button id="openBtn" class="gold" type="button">Open Choices (15s)</button>
+        <button id="settleBtn" class="split" type="button">Reveal & Settle</button>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <h3 style="margin-bottom:10px;color:#ffd35a;">Top 10 Pairs</h3>
+    <div id="pairsGrid" class="grid"></div>
+  </div>
+</div>
+<script>
+const DB = "https://livepulse2-default-rtdb.firebaseio.com";
+const qs = new URLSearchParams(location.search);
+const room = qs.get("room") || "", pid = qs.get("pid") || "", isHost = qs.get("role") !== "player";
+const POT = 1000, $ = id => document.getElementById(id);
+let V = { players: {}, r3: { status: "idle", timer: 15, roundId: 0, settledRound: 0, pairs: [], choices: {} } };
+let timerInt = null, busy = false, settling = false;
+
+const api = async (path, method, body) => {
+  const r = await fetch(`${DB}/rooms/${room}/${path}.json`, method ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+};
+const esc = s => String(s || "").replace(/[&<>"']/g, c => ({ "&":"&","<":"<",">":">",'"':""","'":"'" }[c]));
+const nameOf = id => id === "BOT" ? "Vault Bot 🤖" : ((V.players || {})[id]?.name || id);
+
+function makePairs() {
+  const pool = Object.values(V.players || {}).filter(p => p.alive !== false).sort((a, b) => (b.coins || 0) - (a.coins || 0)).slice(0, 10).map(p => p.id);
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const out = [];
+  for (let i = 0; i < pool.length; i += 2) out.push({ a: pool[i], b: pool[i + 1] || "BOT", settled: false, text: "" });
+  return out;
+}
+
+function render() {
+  const r3 = V.r3 || { status: "idle", timer: 15, pairs: [], choices: {} };
+  $("timerTxt").textContent = (r3.timer ?? 15) + "s";
+  if (isHost) {
+    $("hostBox").hidden = false;
+    $("roleBanner").textContent = `Host View • Pairs: ${(r3.pairs || []).length} • Status: ${r3.status}`;
+  } else {
+    $("playerBox").hidden = false;
+    const pair = (r3.pairs || []).find(p => p.a === pid || p.b === pid);
+    const mine = r3.choices?.[pid];
+    $("roleBanner").textContent = `${esc(nameOf(pid))} • Coins: ${(V.players || {})[pid]?.coins ?? 0}`;
+    $("btnSplit").disabled = $("btnSteal").disabled = r3.status !== "open" || !pair || !!mine;
+    $("status").textContent = !pair ? "Top 10 pair mein nahi ho." : mine ? `Locked: ${mine.toUpperCase()}` : r3.status === "open" ? `Opponent: ${nameOf(pair.a === pid ? pair.b : pair.a)}` : "Wait for host.";
+  }
+  $("pairsGrid").innerHTML = (r3.pairs || []).map(p => `<div class="pair"><div><strong>${esc(nameOf(p.a))}</strong> vs <strong>${esc(nameOf(p.b))}</strong></div><div style="color:#34d399;margin-top:6px;font-size:13px;">${esc(p.text || (r3.status === "open" ? "Open" : "Waiting"))}</div></div>`).join("");
+}
+
+async function sendChoice(c) {
+  if (V.r3?.status !== "open" || V.r3?.choices?.[pid]) return;
+  await api(`vault/r3/choices/${encodeURIComponent(pid)}`, "PUT", c);
+  await poll();
+}
+$("btnSplit").onclick = () => sendChoice("split");
+$("btnSteal").onclick = () => sendChoice("steal");
+
+$("pairBtn").onclick = async () => {
+  await api("vault/r3", "PATCH", { status: "paired", timer: 15, roundId: Date.now(), settledRound: 0, pairs: makePairs(), choices: {} });
+  await poll();
+};
+$("openBtn").onclick = async () => {
+  const pairs = (V.r3?.pairs || []).length ? V.r3.pairs : makePairs();
+  await api("vault/r3", "PATCH", { status: "open", timer: 15, roundId: V.r3?.roundId || Date.now(), settledRound: 0, pairs, choices: {} });
+  clearInterval(timerInt); let left = 15;
+  timerInt = setInterval(async () => { left--; await api("vault/r3", "PATCH", { timer: Math.max(0, left) }).catch(() => {}); if (left <= 0) { clearInterval(timerInt); await settle(); } }, 1000);
+  await poll();
+};
+async function settle() {
+  if (settling) return; settling = true; clearInterval(timerInt);
+  try {
+    const fresh = await api("vault"); if (!fresh) return;
+    V = Object.assign({ players: {}, r3: {} }, fresh);
+    const r3 = V.r3 || {}, roundId = r3.roundId || 1;
+    if (r3.settledRound === roundId) return render();
+    const choices = Object.assign({}, r3.choices || {}), patch = { "r3/status": "settled", "r3/timer": 0, "r3/settledRound": roundId };
+    const pairs = (r3.pairs || []).map(p => {
+      const a = choices[p.a] || "split", bot = p.botChoice || (Math.random() < .5 ? "split" : "steal");
+      const b = p.b === "BOT" ? bot : (choices[p.b] || "split");
+      let addA = 0, addB = 0, text = "Both STEAL (0)";
+      if (a === "split" && b === "split") { addA = addB = POT / 2; text = "Both SPLIT (+500)"; }
+      else if (a === "steal" && b === "split") { addA = POT; text = `${nameOf(p.a)} STOLE (+1000)`; }
+      else if (a === "split" && b === "steal") { addB = POT; text = `${nameOf(p.b)} STOLE (+1000)`; }
+      if (V.players?.[p.a]) patch[`players/${p.a}/coins`] = (V.players[p.a].coins || 0) + addA;
+      if (p.b !== "BOT" && V.players?.[p.b]) patch[`players/${p.b}/coins`] = (V.players[p.b].coins || 0) + addB;
+      return { ...p, botChoice: p.b === "BOT" ? bot : null, settled: true, text };
+    });
+    patch["r3/pairs"] = pairs;
+    await api("vault", "PATCH", patch);
+    await poll();
+  } finally { settling = false; }
+}
+$("settleBtn").onclick = settle;
+
+async function poll() {
+  if (busy || !room) return render();
+  busy = true;
+  try { const d = await api("vault"); if (d) { V = Object.assign({ players: {}, r3: {} }, d); render(); } } catch (e) {}
+  busy = false;
+}
+setInterval(poll, 750); poll();
+</script>
+</body>
+</html>

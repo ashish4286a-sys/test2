@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vault Stage 2 — Glass Bridge (Top 25)</title>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;padding:16px;font:700 15px Nunito,system-ui,sans-serif;color:#f8fafc;background:radial-gradient(circle at 20% 10%,#0f766e66,#050b18 68%)}
+h1,h3,button{font-family:'Lilita One',Impact,sans-serif;font-weight:400;letter-spacing:.5px}
+.wrap{max-width:1160px;margin:0 auto}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+h1{font-size:clamp(24px,4vw,40px);color:#67e8f9;text-shadow:0 3px 0 #0f172a}
+.stats{display:flex;flex-wrap:wrap;gap:8px}
+.pill{background:#0d1b2a;border:2px solid #67e8f9;border-radius:999px;padding:6px 14px;font-size:13px}
+.card{background:#0c1829;border:1px solid #26415e;border-radius:18px;padding:16px;margin-bottom:14px}
+.layout{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+.bridge{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding-right:4px}
+.step{display:grid;grid-template-columns:68px 1fr 1fr;gap:8px;align-items:center}
+.step-lbl{font-size:12px;color:#94a3b8;font-weight:900}
+.pane{padding:10px;border-radius:10px;text-align:center;border:2px solid #38bdf866;background:#102a43;font-size:13px}
+.pane.safe{border-color:#34d399;background:#064e3b88}
+.pane.broken{border-color:#f87171;background:#7f1d1d88;text-decoration:line-through;opacity:.75}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+button{border:0;border-radius:14px;padding:14px;font-size:19px;color:#fff;cursor:pointer;box-shadow:0 4px 0 #0007}
+button:disabled{opacity:.45;cursor:not-allowed}
+.left-btn{background:#0284c7}
+.right-btn{background:#0d9488}
+.host-btn{background:#2563eb;font-size:15px;padding:10px 15px}
+.gold{background:#d97706;color:#111827;font-size:15px;padding:10px 15px}
+.next-stage{background:linear-gradient(135deg,#16a34a,#ca8a04);font-size:15px;padding:10px 16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.sb-row{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-radius:10px;background:#07111e;border:1px solid #1e3550;margin-bottom:6px;font-size:13px}
+.sb-out{opacity:.45;text-decoration:line-through}
+.badge{font-size:11px;padding:2px 8px;border-radius:999px;background:#0369a1}
+.badge.out{background:#991b1b}
+#status{color:#67e8f9;margin-top:8px;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>VAULT — GLASS BRIDGE (TOP 25)</h1>
+    <div class="stats">
+      <div class="pill">Bridge Players: <strong id="cntTxt">0/25</strong></div>
+      <div class="pill">Rows: <strong id="rowsTxt">6</strong></div>
+      <div class="pill">Timer: <strong id="timerTxt">15s</strong></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="roleBanner">Connecting…</div>
+    <div id="status"></div>
+
+    <div id="playerBox" hidden>
+      <div class="choices">
+        <button id="btnLeft" class="left-btn" type="button">LEFT GLASS</button>
+        <button id="btnRight" class="right-btn" type="button">RIGHT GLASS</button>
+      </div>
+    </div>
+
+    <div id="hostBox" hidden>
+      <div class="row">
+        <button id="seedBtn" class="host-btn" type="button">Lock Top 25 & Bridge</button>
+        <button id="openBtn" class="gold" type="button">Open Step (15s)</button>
+        <button id="revealBtn" class="left-btn" type="button">Crack Wrong Glass</button>
+        <button id="goR3Btn" class="next-stage" type="button">Stage 3: Split or Steal (Top 10) ></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div class="card">
+      <h3 style="margin-bottom:10px;color:#67e8f9;">Bridge Panels</h3>
+      <div id="bridge" class="bridge"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:10px;color:#67e8f9;">Top 25 Scoreboard</h3>
+      <div id="board"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const DB = "https://livepulse2-default-rtdb.firebaseio.com";
+const qs = new URLSearchParams(location.search);
+const room = qs.get("room") || "";
+const pid = qs.get("pid") || "";
+const isHost = qs.get("role") !== "player";
+const ROWS = 6;
+const $ = id => document.getElementById(id);
+
+let V = {
+  stage: "r2_glass",
+  players: {},
+  r2: { status: "idle", timer: 15, step: 0, bridge: [], picks: {}, finalists: [], revealedStep: -1 }
+};
+let timerInt = null, busy = false, cracking = false;
+
+const api = async (path, method, body) => {
+  const r = await fetch(`${DB}/rooms/${room}/${path}.json`, method
+    ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { cache: "no-store" });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+};
+const esc = s => String(s || "").replace(/[&<>"']/g, c => ({ "&":"&","<":"<",">":">",'"':""","'":"'" }[c]));
+
+function makeBridge() {
+  return Array.from({ length: ROWS }, () => ({ safe: Math.random() < 0.5 ? "L" : "R", cracked: false }));
+}
+
+function top25Ids(players) {
+  return Object.values(players || {})
+    .filter(p => p.alive !== false)
+    .sort((a, b) => (b.coins || 0) - (a.coins || 0))
+    .slice(0, 25)
+    .map(p => p.id);
+}
+
+function render() {
+  const r2 = V.r2 || { status: "idle", timer: 15, step: 0, bridge: [], picks: {}, finalists: [], revealedStep: -1 };
+  const finalists = r2.finalists || [];
+  const aliveIn25 = finalists.filter(id => (V.players || {})[id]?.alive !== false);
+  const step = r2.step || 0;
+
+  $("cntTxt").textContent = `${aliveIn25.length}/${finalists.length || Math.min(25, Object.keys(V.players || {}).length)}`;
+  $("rowsTxt").textContent = `${Math.min(step + 1, ROWS)}/${ROWS}`;
+  $("timerTxt").textContent = (r2.timer ?? 15) + "s";
+
+  if (!room) { $("roleBanner").textContent = "Room PIN missing (?room=PIN)."; return; }
+
+  if (isHost) {
+    $("hostBox").hidden = false;
+    $("roleBanner").textContent = `Host View • Row ${step + 1}/${ROWS} • Status: ${r2.status}`;
+    $("status").textContent = `Picks locked for row ${step + 1}: ${Object.keys(r2.picks || {}).length}`;
+    $("openBtn").disabled = r2.status === "open";
+  } else {
+    $("playerBox").hidden = false;
+    const me = (V.players || {})[pid];
+    const in25 = finalists.includes(pid) && me?.alive !== false;
+    const myPick = r2.picks?.[pid] || null;
+    $("roleBanner").textContent = `${esc(me?.name || pid)} • Coins: ${me?.coins ?? 0}`;
+    $("btnLeft").disabled = !in25 || r2.status !== "open" || !!myPick;
+    $("btnRight").disabled = !in25 || r2.status !== "open" || !!myPick;
+    $("status").textContent = !in25 ? "Tum Top 25 bridge se bahar ho ya eliminate ho gaye."
+      : myPick ? `Row ${step + 1} locked: ${myPick === "L" ? "LEFT" : "RIGHT"}`
+      : r2.status === "open" ? `Row ${step + 1}: LEFT ya RIGHT glass chuno!`
+      : "Host ke Open Step dabane ka wait karo.";
+  }
+
+  const bridge = r2.bridge || [];
+  $("bridge").innerHTML = bridge.map((row, i) => {
+    const rev = i <= (r2.revealedStep ?? -1) || row.cracked;
+    const lCls = rev ? (row.safe === "L" ? "safe" : "broken") : "";
+    const rCls = rev ? (row.safe === "R" ? "safe" : "broken") : "";
+    return `<div class="step">
+      <div class="step-lbl">Row ${i + 1}</div>
+      <div class="pane ${lCls}">LEFT ${rev ? (row.safe === "L" ? "✓" : "✕") : ""}</div>
+      <div class="pane ${rCls}">RIGHT ${rev ? (row.safe === "R" ? "✓" : "✕") : ""}</div>
+    </div>`;
+  }).join("");
+
+  const ranked = Object.values(V.players || {}).sort((a, b) => (b.coins || 0) - (a.coins || 0));
+  const fSet = new Set(finalists);
+  $("board").innerHTML = ranked.slice(0, 25).map((p, i) => {
+    const out = p.alive === false || (finalists.length && !fSet.has(p.id));
+    return `<div class="sb-row ${out ? "sb-out" : ""}">
+      <span>#${i + 1} <strong>${esc(p.name || p.id)}</strong></span>
+      <span><strong style="color:#67e8f9;">${p.coins || 0}</strong> <span class="badge ${out ? "out" : ""}">${out ? "OUT" : "IN"}</span></span>
+    </div>`;
+  }).join("");
+}
+
+async function pickGlass(side) {
+  const r2 = V.r2 || {};
+  if (r2.status !== "open" || !(r2.finalists || []).includes(pid) || r2.picks?.[pid]) return;
+  $("btnLeft").disabled = $("btnRight").disabled = true;
+  await api(`vault/r2/picks/${encodeURIComponent(pid)}`, "PUT", side);
+  await poll();
+}
+$("btnLeft").onclick = () => pickGlass("L");
+$("btnRight").onclick = () => pickGlass("R");
+
+$("seedBtn").onclick = async () => {
+  const finalists = top25Ids(V.players);
+  await api("vault/r2", "PATCH", {
+    status: "ready", timer: 15, step: 0, revealedStep: -1,
+    finalists, bridge: makeBridge(), picks: {}, updatedAt: Date.now()
+  });
+  await poll();
+};
+
+$("openBtn").onclick = async () => {
+  const cur = V.r2 || {};
+  const finalists = (cur.finalists && cur.finalists.length) ? cur.finalists : top25Ids(V.players);
+  const bridge = (cur.bridge && cur.bridge.length === ROWS) ? cur.bridge : makeBridge();
+  await api("vault/r2", "PATCH", {
+    status: "open", timer: 15, finalists, bridge, picks: {}, updatedAt: Date.now()
+  });
+  clearInterval(timerInt);
+  let left = 15;
+  timerInt = setInterval(async () => {
+    left--;
+    await api("vault/r2", "PATCH", { timer: Math.max(0, left) }).catch(() => {});
+    if (left <= 0) { clearInterval(timerInt); await crackStep(); }
+  }, 1000);
+  await poll();
+};
+
+async function crackStep() {
+  if (cracking) return;
+  cracking = true;
+  clearInterval(timerInt);
+  $("revealBtn").disabled = true;
+  try {
+    const fresh = await api("vault");
+    if (!fresh) return;
+    V = Object.assign({ stage: "r2_glass", players: {}, r2: {} }, fresh);
+    const r2 = V.r2 || {};
+    const step = r2.step || 0;
+    const row = (r2.bridge || [])[step] || { safe: "L" };
+    const picks = r2.picks || {};
+    const patch = {
+      "r2/status": "revealed",
+      "r2/timer": 0,
+      "r2/revealedStep": step,
+      "r2/step": Math.min(ROWS - 1, step + 1),
+      updatedAt: Date.now()
+    };
+    (r2.finalists || []).forEach(id => {
+      if ((V.players || {})[id]?.alive === false) return;
+      const choice = picks[id] || row.safe;
+      if (choice !== row.safe) patch[`players/${id}/alive`] = false;
+      else patch[`players/${id}/coins`] = ((V.players || {})[id]?.coins || 0) + 150;
+    });
+    await api("vault", "PATCH", patch);
+    await poll();
+  } finally {
+    $("revealBtn").disabled = false;
+    cracking = false;
+  }
+}
+$("revealBtn").onclick = crackStep;
+
+$("goR3Btn").onclick = async () => {
+  $("goR3Btn").disabled = true;
+  try {
+    const top10 = Object.values(V.players || {})
+      .filter(p => p.alive !== false)
+      .sort((a, b) => (b.coins || 0) - (a.coins || 0))
+      .slice(0, 10);
+    const top10Set = new Set(top10.map(p => p.id));
+    const patch = {
+      stage: "r3_split",
+      r3: { status: "idle", timer: 15, roundId: 0, settledRound: 0, pairs: [], choices: {}, poolIds: top10.map(p => p.id) },
+      r4: Object.assign({ status: "idle", timer: 15, votes: {}, nominees: [] }, V.r4 || {}),
+      r5: Object.assign({ status: "idle", timer: 15, a: null, b: null, winner: null }, V.r5 || {}),
+      updatedAt: Date.now()
+    };
+    Object.keys(V.players || {}).forEach(id => {
+      if (!top10Set.has(id)) patch[`players/${id}/alive`] = false;
+    });
+    await api("vault", "PATCH", patch);
+    location.href = `vault-stage3.html?room=${encodeURIComponent(room)}&role=host`;
+  } catch (e) {
+    $("status").textContent = "Stage 3 open nahi hua, dobara dabao.";
+    $("goR3Btn").disabled = false;
+  }
+};
+
+async function poll() {
+  if (busy || !room) return render();
+  busy = true;
+  try {
+    const d = await api("vault");
+    if (d) {
+      V = Object.assign({ stage: "r2_glass", players: {}, r2: {} }, d);
+      if (!isHost && V.stage === "r3_split") {
+        location.replace(`vault-stage3.html?room=${encodeURIComponent(room)}&role=player&pid=${encodeURIComponent(pid)}`);
+        busy = false;
+        return;
+      }
+      render();
+    }
+  } catch (e) {}
+  busy = false;
+}
+
+setInterval(poll, 750);
+poll();
+</script>
+</body>
+</html>
