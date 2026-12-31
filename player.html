@@ -845,7 +845,7 @@
 
       const isFinal = st && st.phase === "finished";
       titleEl.textContent = isFinal ? "Final Standings" : "Live Scoreboard";
-      countEl.textContent = `${rows.length} Players`;
+      countEl.textContent = `${(st && st.totalPlayers) || rows.length} Players`;
       wrap.style.display = "block";
 
       const sig = isFinal + "|" + rows.map(r => `${r.id||r.name}:${r.rank}:${r.score}`).join(",");
