@@ -1280,7 +1280,7 @@
       const board = [];
       list.forEach(function(p, i) {
         ranks[p.id] = i + 1;
-        if (i < limit) board.push({ rank: i + 1, name: p.name, score: p.score || 0 });
+        if (i < limit) board.push({ id: p.id, rank: i + 1, name: p.name, score: p.score || 0 });
       });
       const live = phase === "prep" || phase === "question" || phase === "reveal" || phase === "finished";
       const qObj = live ? (quizQs[qIndex] || null) : null;
@@ -1291,6 +1291,7 @@
         phase: phase,
         qIndex: qIndex,
         totalQuestions: quizQs.length,
+        totalPlayers: list.length,
         countdown: Math.max(0, secLeft),
         question: qObj ? {
           q: qObj.q,
